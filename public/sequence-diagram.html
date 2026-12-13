@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Separator: sequence diagram</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      /* separator-web's dark theme (src/index.css .dark), as hex */
+      body {
+        --sw-bg: #0a0a0a;
+        --sw-fg: #fafafa;
+        --sw-muted: #262626;
+        --sw-muted-fg: #a1a1a1;
+        --sw-border: #2a2a2a;
+        --sw-green: #00c950;
+        margin: 0;
+        padding: 24px;
+        background: var(--sw-bg);
+        color: var(--sw-fg);
+        font-family: "DM Sans", sans-serif;
+      }
+      .head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 16px;
+      }
+      button {
+        font: inherit;
+        font-size: 14px;
+        font-weight: 500;
+        padding: 6px 14px;
+        border-radius: 0.45rem;
+        border: 1px solid var(--sw-border);
+        background: transparent;
+        color: var(--sw-fg);
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      button:hover {
+        background: var(--sw-muted);
+      }
+      button:focus-visible {
+        outline: 2px solid #737373;
+        outline-offset: 2px;
+      }
+      .fit svg {
+        max-width: 100%;
+        height: auto;
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 28px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      .sub {
+        margin: 0 0 16px;
+        color: var(--sw-muted-fg);
+        font-size: 17px;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 22px;
+        margin: 0 0 20px;
+        color: var(--sw-muted-fg);
+        font-size: 16px;
+      }
+      .legend b {
+        color: var(--sw-fg);
+        font-weight: 600;
+      }
+      .legend .g {
+        color: var(--sw-green);
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+      pre {
+        white-space: pre-wrap;
+        color: var(--sw-muted-fg);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="head">
+      <div>
+        <h1>Separator: sequence diagram</h1>
+        <p class="sub">One job, from sign-in to playing a stem</p>
+      </div>
+      <button id="fit" type="button" aria-pressed="false">Fit to width</button>
+    </div>
+    <div class="legend">
+      <span><b class="g">→</b> solid: a call</span>
+      <span><b class="g">⇢</b> dashed: a reply or a live push</span>
+      <span><b>JWT</b> the user's login token</span>
+      <span><b>signed</b> HMAC with the shared secret</span>
+      <span><b>API key</b> our key for VidKraken or VOISEN</span>
+    </div>
+    <div
+      class="scroll"
+      id="out"
+      role="img"
+      aria-label="Sequence diagram of a Separator job, from sign-in to playing a stem"
+    ></div>
+
+    <script type="module">
+      const out = document.getElementById("out");
+      const fitButton = document.getElementById("fit");
+      const handleFitClick = () => {
+        const isFit = out.classList.toggle("fit");
+        fitButton.setAttribute("aria-pressed", String(isFit));
+        fitButton.textContent = isFit ? "Actual size" : "Fit to width";
+      };
+      fitButton.addEventListener("click", handleFitClick);
+
+      const diagram = `sequenceDiagram
+  autonumber
+  participant B as Browser<br/>(React SPA)
+  box rgba(255,255,255,0.03) Supabase
+    participant DB as Database<br/>(Postgres, Auth, Realtime)
+    participant G as Gateway<br/>(Edge Function)
+  end
+  participant D as download-service<br/>(Node.js)
+  participant V as VidKraken
+  participant S as separation-service<br/>(Python)
+  participant AI as VOISEN API
+
+  rect rgba(255,255,255,0.035)
+    Note over B,DB: 0 · Sign in
+    B->>DB: sign in with email + password
+    DB-->>B: JWT
+    B->>DB: listen to my rows (Realtime)
+  end
+
+  rect rgba(123,241,168,0.06)
+    Note over B,V: 1 · Start a job and get the audio
+    B->>G: POST /api/separations<br/>JWT · youtube_url, stems
+    G->>DB: check JWT, create_separation()<br/>limit of 5 · row = queued
+    G->>D: POST /downloads<br/>signed · separation_id, youtube_url
+    D->>V: POST /download · API key<br/>audio-mp3, webhookUrl with separation_id
+    D-->>G: 202 Accepted
+    G->>DB: status = downloading
+    G-->>B: 201 · id
+    DB-->>B: Realtime · Downloading
+    Note over V: downloads the audio from YouTube
+    V->>D: webhook · signed<br/>downloadUrl, title
+    D->>G: POST /api/internal/downloads/{id}<br/>signed · audio_url, title
+  end
+
+  rect rgba(0,201,80,0.10)
+    Note over G,AI: 2 · AI separation
+    G->>DB: status = separating, save title
+    DB-->>B: Realtime · Separating
+    G->>S: POST /separations · signed<br/>separation_id, audio_url, title, stems
+    S-->>G: 202 Accepted
+    S->>V: fetch the mp3 from audio_url
+    V-->>S: mp3 stream
+    S->>AI: upload in 8 MB chunks · API key<br/>init, chunk × N, complete
+    S->>AI: POST /jobs · API key · stems
+    AI-->>S: voisen_job_id
+    S->>G: POST /api/internal/separations/{id}<br/>signed · voisen_job_id
+    G->>DB: save voisen_job_id
+    Note over AI: splits the stems, finds BPM and keys
+    AI->>S: webhook · signed<br/>bpm, key per stem
+    S->>G: POST /api/internal/voisen-jobs/{voisen_job_id}<br/>signed · bpm, stem_keys
+    G->>DB: status = done<br/>bpm, stem_keys
+    DB-->>B: Realtime · Done
+  end
+
+  rect rgba(123,241,168,0.06)
+    Note over B,AI: 3 · Play or download a stem
+    B->>G: GET /api/separations/{id}/stems/vocals<br/>JWT
+    G->>DB: is the row yours and done?<br/>read voisen_job_id
+    G->>S: GET /stems/{voisen_job_id}/vocals<br/>signed
+    S->>AI: GET /jobs/{voisen_job_id}/files/vocals<br/>API key
+    AI-->>S: FLAC stream
+    S-->>G: FLAC stream
+    G-->>B: FLAC stream · play or download
+  end
+
+  rect rgba(255,255,255,0.035)
+    Note over B,DB: 4 · Remove from the list (no gateway)
+    B->>DB: hidden_at = now()<br/>supabase-js, checked by RLS
+  end`;
+
+      const font = '"DM Sans", sans-serif';
+      const bg = "#0a0a0a";
+      const fg = "#fafafa";
+      const card = "#171717";
+      const muted = "#262626";
+      const line = "#404040";
+      const green = "#00c950";
+      const greenDark = "#00a63e";
+
+      try {
+        // Mermaid measures text when it draws, so the font must be loaded first.
+        await Promise.all([
+          document.fonts.load(`400 14px "DM Sans"`),
+          document.fonts.load(`600 14px "DM Sans"`),
+        ]);
+        const { default: mermaid } =
+          await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: "base",
+          fontFamily: font,
+          themeVariables: {
+            darkMode: true,
+            background: bg,
+            fontFamily: font,
+            fontSize: "14px",
+            primaryColor: card,
+            primaryTextColor: fg,
+            primaryBorderColor: greenDark,
+            lineColor: green,
+            textColor: fg,
+            actorBkg: card,
+            actorBorder: greenDark,
+            actorTextColor: fg,
+            actorLineColor: line,
+            signalColor: green,
+            signalTextColor: fg,
+            sequenceNumberColor: bg,
+            noteBkgColor: muted,
+            noteTextColor: fg,
+            noteBorderColor: line,
+            labelBoxBkgColor: card,
+            labelBoxBorderColor: line,
+            labelTextColor: fg,
+          },
+          sequence: {
+            useMaxWidth: false,
+            mirrorActors: true,
+            actorMargin: 40,
+            messageMargin: 30,
+            noteMargin: 8,
+            boxMargin: 8,
+            actorFontWeight: 600,
+          },
+        });
+        const { svg } = await mermaid.render("separator-seq", diagram);
+        out.innerHTML = svg;
+      } catch (error) {
+        const pre = document.createElement("pre");
+        pre.textContent = `The diagram could not be drawn (${error.message}). Its source:\n\n${diagram}`;
+        out.replaceChildren(pre);
+      }
+    </script>
+  </body>
+</html>

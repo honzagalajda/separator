@@ -9,5 +9,8 @@ export const SERVICES = [
     url: `${import.meta.env.VITE_SEPARATION_SERVICE_URL}/health`,
   },
   // It has no /health; its root answers {"status":"running"}.
-  { label: "VOISEN Storage service", url: import.meta.env.VITE_STORAGE_SERVICE_URL },
+  {
+    label: "VOISEN Storage service",
+    url: import.meta.env.VITE_STORAGE_SERVICE_URL,
+  },
 ];
